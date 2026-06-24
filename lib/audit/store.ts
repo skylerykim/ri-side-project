@@ -76,3 +76,16 @@ export async function getAuditRecord(auditId: string): Promise<AuditRecord | nul
 export async function getLatestForSample(sampleId: string): Promise<AuditRecord | null> {
   return records.find((r) => r.sampleId === sampleId) ?? null;
 }
+
+/** How many times each sample has been validated, keyed by sample ID. */
+export async function getRunCounts(): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const r of records) {
+    counts[r.sampleId] = (counts[r.sampleId] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export async function getRunCount(sampleId: string): Promise<number> {
+  return records.filter((r) => r.sampleId === sampleId).length;
+}

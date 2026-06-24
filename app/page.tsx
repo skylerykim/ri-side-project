@@ -129,17 +129,23 @@ function Portal({ session, onLogout }: { session: Session; onLogout: () => void 
   );
 }
 
+interface ValidationOutcome {
+  sample: BlissSample;
+  result: ValidationResult;
+  auditId: string;
+  priorRunCount: number;
+  runCount: number;
+}
+
 function Validate() {
   const [term, setTerm] = useState("");
   const [samples, setSamples] = useState<BlissSample[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [validating, setValidating] = useState<string | null>(null);
-  const [result, setResult] = useState<{
-    sample: BlissSample;
-    result: ValidationResult;
-    auditId: string;
-  } | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [modal, setModal] = useState<ValidationOutcome | null>(null);
+  const [last, setLast] = useState<ValidationOutcome | null>(null);
 
   const search = useCallback(async () => {
     setSearching(true);
@@ -151,15 +157,22 @@ function Validate() {
     setSamples(d.samples);
   }, [term]);
 
+  const loadCounts = useCallback(async () => {
+    const r = await fetch("/api/audit/counts");
+    if (!r.ok) return;
+    const d = await r.json();
+    setCounts(d.counts || {});
+  }, []);
+
   useEffect(() => {
     search();
+    loadCounts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const runValidation = async (sampleId: string) => {
     setValidating(sampleId);
     setError("");
-    setResult(null);
     const r = await fetch("/api/validate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -168,12 +181,27 @@ function Validate() {
     const d = await r.json();
     setValidating(null);
     if (!r.ok) return setError(d.error || "Validation failed.");
-    setResult({ sample: d.sample, result: d.result, auditId: d.auditId });
+    const outcome: ValidationOutcome = {
+      sample: d.sample,
+      result: d.result,
+      auditId: d.auditId,
+      priorRunCount: d.priorRunCount ?? 0,
+      runCount: d.runCount ?? 1,
+    };
+    setModal(outcome);
+    setLast(outcome);
+    loadCounts();
   };
 
   return (
     <>
       <div className="card">
+        <div className="callout">
+          <strong>How it works.</strong> Instrument data flows automatically into BLISS. Find your
+          sample below, press <em>Run validation</em>, and read the PASS or FAIL result. No
+          calculations needed.
+        </div>
+
         <div className="searchrow">
           <input
             className="input"
@@ -186,111 +214,186 @@ function Validate() {
             {searching ? <span className="spin" style={{ borderTopColor: "#16171b" }} /> : "Search"}
           </button>
         </div>
-        <div className="hint">
-          Instrument data flows automatically into BLISS. Find a sample, then click Run validation.
-        </div>
         {error && <div className="error">{error}</div>}
+
+        {last && (
+          <div className={`confirm ${last.result.determination === "PASS" ? "pass" : "fail"}`}>
+            <span className={`dotmark ${last.result.determination === "PASS" ? "pass" : "fail"}`}>
+              {last.result.determination === "PASS" ? "✓" : "✕"}
+            </span>
+            <div className="confirm-text">
+              Last validation: Sample <strong>{last.sample.sampleId}</strong> is{" "}
+              <strong>{last.result.determination}</strong>.
+            </div>
+            <button className="linkbtn" onClick={() => setModal(last)}>
+              View result
+            </button>
+            <a className="linkbtn" href={`/api/report?auditId=${last.auditId}`} target="_blank" rel="noreferrer">
+              PDF
+            </a>
+            <button className="iconbtn" aria-label="Dismiss" onClick={() => setLast(null)}>
+              &times;
+            </button>
+          </div>
+        )}
 
         {samples.length > 0 && (
           <div className="results">
-            {samples.map((s) => (
-              <div className="resultrow" key={s.sampleId}>
-                <div>
-                  <div className="sid">{s.sampleId}</div>
-                  <div className="meta">
-                    {s.samplePointName} &middot; {s.productName} &middot; {s.sampleDate}
+            {samples.map((s) => {
+              const c = counts[s.sampleId] ?? 0;
+              return (
+                <div className="resultrow" key={s.sampleId}>
+                  <div>
+                    <div className="sid">
+                      {s.sampleId}
+                      {c > 0 && (
+                        <span className="runtag" title={`Validated ${c} time${c === 1 ? "" : "s"}`}>
+                          validated {c}x
+                        </span>
+                      )}
+                    </div>
+                    <div className="meta">
+                      {s.samplePointName} &middot; {s.productName} &middot; {s.sampleDate}
+                    </div>
                   </div>
+                  <button
+                    className={`btn ${c > 0 ? "ghost" : ""}`}
+                    onClick={() => runValidation(s.sampleId)}
+                    disabled={validating === s.sampleId}
+                  >
+                    {validating === s.sampleId ? (
+                      <span className="spin" style={{ borderTopColor: c > 0 ? "#16171b" : "#fff" }} />
+                    ) : c > 0 ? (
+                      "Re-run validation"
+                    ) : (
+                      "Run validation"
+                    )}
+                  </button>
                 </div>
-                <button className="btn" onClick={() => runValidation(s.sampleId)} disabled={validating === s.sampleId}>
-                  {validating === s.sampleId ? <span className="spin" /> : "Run validation"}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         {samples.length === 0 && !searching && <div className="hint">No matching samples in BLISS.</div>}
       </div>
 
-      {result && <ResultView data={result} />}
+      {validating && <WorkingOverlay sampleId={validating} />}
+      {modal && <ResultModal data={modal} onClose={() => setModal(null)} />}
     </>
   );
 }
 
-function ResultView({
-  data,
-}: {
-  data: { sample: BlissSample; result: ValidationResult; auditId: string };
-}) {
-  const { sample, result, auditId } = data;
+function WorkingOverlay({ sampleId }: { sampleId: string }) {
+  const steps = [
+    "Retrieving analytical data from BLISS",
+    "Applying the validated predictive model",
+    "Calculating statistics",
+    "Evaluating acceptance criteria",
+  ];
+  return (
+    <div className="modal-overlay">
+      <div className="modal working">
+        <div className="big-spin" />
+        <h3>Validating sample {sampleId}</h3>
+        <ul className="steps">
+          {steps.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function ResultModal({ data, onClose }: { data: ValidationOutcome; onClose: () => void }) {
+  const { sample, result, auditId, priorRunCount, runCount } = data;
   const pass = result.determination === "PASS";
   const m = result.metrics;
+
+  const summary = pass
+    ? "This sample meets specification. The predictive and reference results agree within the allowed limit."
+    : "This sample does not meet specification. See the reasons below.";
 
   const metricList: [string, string][] = [
     ["Predictive (PTM)", `${m.ptm} Vol%`],
     ["Reference", `${m.reference} Vol%`],
-    ["Predicted ref.", `${m.predictedReference} Vol%`],
     ["Difference", `${m.difference} Vol%`],
     ["Agreement limit", `${m.agreementLimit} Vol%`],
-    ["Leverage", `${m.leverage}`],
-    ["Std. residual", `${m.standardizedResidual}`],
-    ["SEC", `${m.sec}`],
   ];
 
   return (
-    <div className="card">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div className="verdict">
-          <span className={`big ${pass ? "pass" : "fail"}`}>{result.determination}</span>
-          <div>
-            <div style={{ fontWeight: 600 }}>Sample {sample.sampleId}</div>
-            <div className="meta muted" style={{ fontSize: 13 }}>
-              {sample.productName} &middot; {sample.samplePointName}
-            </div>
+    <div className="modal-overlay" onClick={onClose}>
+      <div className={`modal result ${pass ? "pass" : "fail"}`} onClick={(e) => e.stopPropagation()}>
+        <button className="iconbtn close" aria-label="Close" onClick={onClose}>
+          &times;
+        </button>
+
+        <div className="result-head">
+          <span className={`icon-circle ${pass ? "pass" : "fail"}`}>{pass ? "✓" : "✕"}</span>
+          <div className={`verdict-big ${pass ? "pass" : "fail"}`}>{result.determination}</div>
+          <div className="sample-line">
+            Sample <strong>{sample.sampleId}</strong>
+          </div>
+          <div className="muted" style={{ fontSize: 13 }}>
+            {sample.productName} &middot; {sample.samplePointName}
           </div>
         </div>
-        <a className="btn ghost" href={`/api/report?auditId=${auditId}`} target="_blank" rel="noreferrer">
-          Open PDF report
-        </a>
-      </div>
 
-      <div className="metrics">
-        {metricList.map(([k, v]) => (
-          <div className="metric" key={k}>
-            <div className="k">{k}</div>
-            <div className="v">{v}</div>
+        {priorRunCount > 0 && (
+          <div className="rerun-note">
+            Note: this sample had already been validated {priorRunCount} time
+            {priorRunCount === 1 ? "" : "s"}. This is run #{runCount}.
           </div>
-        ))}
-      </div>
+        )}
 
-      <div className="section-title">Acceptance criteria</div>
-      <div className="criteria-list">
-        {result.criteria.map((c) => (
-          <div className="crit" key={c.name}>
-            <span className={`pill ${c.passed ? "ok" : "no"}`}>{c.passed ? "PASS" : "FAIL"}</span>
-            <div>
-              <div className="name">{c.name}</div>
-              <div className="detail">{c.detail}</div>
+        <p className="summary">{summary}</p>
+
+        <div className="metrics modal-metrics">
+          {metricList.map(([k, v]) => (
+            <div className="metric" key={k}>
+              <div className="k">{k}</div>
+              <div className="v">{v}</div>
             </div>
-          </div>
-        ))}
-      </div>
-
-      {result.failureReasons.length > 0 && (
-        <div className="reasons">
-          <h4>Why this sample failed</h4>
-          <ul>
-            {result.failureReasons.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
+          ))}
         </div>
-      )}
 
-      <div className="hint" style={{ marginTop: 14 }}>
-        Model {result.modelId} v{result.modelVersion} &middot; Criteria {result.criteriaId} v
-        {result.criteriaVersion} &middot; Audit {auditId} &middot; Recorded {new Date(
-          result.evaluatedAt
-        ).toLocaleString()}
+        <div className="criteria-list">
+          {result.criteria.map((c) => (
+            <div className="crit" key={c.name}>
+              <span className={`pill ${c.passed ? "ok" : "no"}`}>{c.passed ? "PASS" : "FAIL"}</span>
+              <div>
+                <div className="name">{c.name}</div>
+                <div className="detail">{c.detail}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {result.failureReasons.length > 0 && (
+          <div className="reasons">
+            <h4>Why this sample failed</h4>
+            <ul>
+              {result.failureReasons.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="modal-foot">
+          <a className="btn" href={`/api/report?auditId=${auditId}`} target="_blank" rel="noreferrer">
+            Open PDF report
+          </a>
+          <button className="btn ghost" onClick={onClose}>
+            Done
+          </button>
+        </div>
+
+        <div className="hint" style={{ marginTop: 12 }}>
+          Model {result.modelId} v{result.modelVersion} &middot; Criteria {result.criteriaId} v
+          {result.criteriaVersion} &middot; Audit {auditId} &middot; Recorded{" "}
+          {new Date(result.evaluatedAt).toLocaleString()}
+        </div>
       </div>
     </div>
   );

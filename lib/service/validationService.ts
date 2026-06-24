@@ -2,7 +2,7 @@ import { getBlissAdapter } from "../bliss";
 import { getActiveModel } from "../models";
 import { getCriteria, getDefaultCriteria } from "../criteria/store";
 import { validateSample, agrees } from "../engine/validation";
-import { recordValidation } from "../audit/store";
+import { recordValidation, getRunCount } from "../audit/store";
 import type { Session } from "../auth/session";
 import type { BlissSample, ValidationCriteria, ValidationResult } from "../engine/types";
 
@@ -21,6 +21,10 @@ export interface RunValidationResult {
   criteria: ValidationCriteria;
   result: ValidationResult;
   auditId: string;
+  /** Times this sample had been validated before this run. */
+  priorRunCount: number;
+  /** Total times this sample has now been validated, including this run. */
+  runCount: number;
 }
 
 /**
@@ -46,6 +50,8 @@ export async function runValidation(
   const recent = await bliss.getRecentForStream(sampleId, criteria.rollingWindow - 1);
   const history = recent.map((s) => agrees(s, model, criteria));
 
+  const priorRunCount = await getRunCount(sampleId);
+
   const result = validateSample(sample, model, criteria, { history });
 
   const audit = await recordValidation({
@@ -55,5 +61,7 @@ export async function runValidation(
     result,
   });
 
-  return { sample, criteria, result, auditId: audit.auditId };
+  const runCount = await getRunCount(sampleId);
+
+  return { sample, criteria, result, auditId: audit.auditId, priorRunCount, runCount };
 }
