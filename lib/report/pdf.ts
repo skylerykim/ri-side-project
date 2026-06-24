@@ -92,6 +92,22 @@ export async function buildReportPdf(input: ReportInput): Promise<Uint8Array> {
   field("Agreement limit U(PPTMR)", `${m.agreementLimit} Vol%`);
   field("Leverage", String(m.leverage));
   field("Standardized residual", String(m.standardizedResidual));
+
+  if (sample.components) {
+    const c = sample.components;
+    const fmt = (v: number | null) => (v == null ? "-" : String(v));
+    text("Detailed oxygenates (Vol%)", M, y, 9, bold, MUTED);
+    text(
+      `Methanol ${fmt(c.methanol)}   Ethanol ${fmt(c.ethanol)}   MTBE ${fmt(c.mtbe)}   ETBE ${fmt(
+        c.etbe
+      )}   TAME ${fmt(c.tame)}`,
+      M + 150,
+      y,
+      9
+    );
+    y -= 17;
+  }
+
   y -= 6;
   hr(y);
   y -= 22;
