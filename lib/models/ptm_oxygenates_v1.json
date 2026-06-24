@@ -1,0 +1,17 @@
+{
+  "modelId": "ptm-oxygenates",
+  "version": "1.0.0",
+  "method": "ASTM D6708 cross-method validation (reference method regressed on predictive test method)",
+  "response": "referenceOxygenates",
+  "predictor": "ptmOxygenates",
+  "units": "Vol% Total Oxygenates",
+  "slope": 0.940702,
+  "intercept": 0.184955,
+  "sec": 1.828345,
+  "nTraining": 117,
+  "degreesOfFreedom": 115,
+  "predictorMean": 4.885214,
+  "predictorSumSq": 2783.37792,
+  "fittedOn": "2026-06-24",
+  "notes": "SEC = residual standard error of the regression. Leverage h = 1/n + (x-xbar)^2/Sxx. Agreement uncertainty U(PPTMR)=t*SEC*sqrt(1+h)."
+}
